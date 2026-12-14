@@ -126,10 +126,11 @@ export function createLdaptsProxy(rpcCall: RpcCallFn, metadata: Record<string, u
   // Buffer and Uint8Array carry raw bytes that JSON.stringify would corrupt
   // (Buffer serialises as {"type":"Buffer","data":[...]}); encode them as
   // {"base64":"<base64>"} so Go can decode the exact bytes.
+  // Buffer extends Uint8Array, so a single instanceof check covers both.
   function encodeAttrValues(values: unknown): unknown[] {
     const arr = Array.isArray(values) ? values : [values];
     return arr.map((v) => {
-      if (v instanceof Uint8Array || Buffer.isBuffer(v)) {
+      if (v instanceof Uint8Array) {
         return { base64: Buffer.from(v).toString("base64") };
       }
       return v;
