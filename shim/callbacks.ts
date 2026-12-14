@@ -122,6 +122,20 @@ export function createProxiedCrypto(rpcCall: RpcCallFn) {
 
 /** Create a proxied ldapts module. */
 export function createLdaptsProxy(rpcCall: RpcCallFn, metadata: Record<string, unknown>) {
+  // Normalize a single attribute value or an array of values for IPC transport.
+  // Buffer and Uint8Array carry raw bytes that JSON.stringify would corrupt
+  // (Buffer serialises as {"type":"Buffer","data":[...]}); encode them as
+  // {"base64":"<base64>"} so Go can decode the exact bytes.
+  function encodeAttrValues(values: unknown): unknown[] {
+    const arr = Array.isArray(values) ? values : [values];
+    return arr.map((v) => {
+      if (v instanceof Uint8Array || Buffer.isBuffer(v)) {
+        return { base64: Buffer.from(v).toString("base64") };
+      }
+      return v;
+    });
+  }
+
   class Client {
     private url: string;
     private bindDN: string | null = null;
@@ -161,17 +175,27 @@ export function createLdaptsProxy(rpcCall: RpcCallFn, metadata: Record<string, u
       });
     }
 
-    async add(dn: string, entry: Record<string, string[]> | Array<{ type: string; values: string[] }>) {
+    async add(dn: string, entry: Record<string, unknown> | Array<{ type: string; values: unknown }>) {
       const attributes = Array.isArray(entry)
-        ? entry
-        : Object.entries(entry).map(([type, values]) => ({ type, values }));
+        ? entry.map((a) => ({ type: a.type, values: encodeAttrValues(a.values) }))
+        : Object.entries(entry).map(([type, values]) => ({ type, values: encodeAttrValues(values) }));
 
       return this._proxyOperation("add", { dn, attributes });
     }
 
     async modify(dn: string, changes: unknown[] | unknown) {
       const changesArray = Array.isArray(changes) ? changes : [changes];
-      return this._proxyOperation("modify", { dn, changes: changesArray });
+      const normalizedChanges = changesArray.map((c: unknown) => {
+        const change = c as { operation: string; modification: { type: string; values: unknown } };
+        return {
+          operation: change.operation,
+          modification: {
+            type: change.modification.type,
+            values: encodeAttrValues(change.modification.values),
+          },
+        };
+      });
+      return this._proxyOperation("modify", { dn, changes: normalizedChanges });
     }
 
     async del(dn: string) {
